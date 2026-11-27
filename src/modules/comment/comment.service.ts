@@ -1,134 +1,113 @@
 ﻿import { Types } from 'mongoose'
-import { BaseRepository } from '../../common/repository/index.js'
-import {
-    NotFoundException,
-    UnauthorizedException
-} from '../../common/exceptions/error.exception.js'
+import { NotFoundException, UnauthorizedException, BadRequestException } from '../../common/exceptions/error.exception.js'
 import { PostModel } from '../../DB/model/post.model.js'
 import { CommentModel } from '../../DB/model/comment.model.js'
-import type {
-    CreateCommentDTO,
-    UpdateCommentDTO
-} from './comment.dto.js'
+import { NotificationType } from '../../DB/model/notification.model.js'
+import { createNotification, deleteNotificationsByTargets } from '../notification/notification.service.js'
+import type { CreateCommentDTO, UpdateCommentDTO } from './comment.dto.js'
 
-const postRepository = new BaseRepository(PostModel)
-const commentRepository = new BaseRepository(CommentModel)
+export const createComment = async (postId: string, userId: string, data: CreateCommentDTO) => {
+    if (!Types.ObjectId.isValid(postId)) throw new BadRequestException('Invalid post id')
+    const post = await PostModel.findOne({ _id: postId, isDeleted: false })
+    if (!post) throw new NotFoundException('Post not found')
 
-export const createComment = async (
-    postId: string,
-    userId: string,
-    data: CreateCommentDTO
-) => {
-    const post = await postRepository.findOne({
-        _id: new Types.ObjectId(postId),
-        isDeleted: false
-    })
+    let recipientId = post.userId.toString()
+    let type = NotificationType.COMMENT
+    let parentId: Types.ObjectId | null = null
 
-    if (!post) {
-        throw new NotFoundException('Post not found')
+    if (data.parentId) {
+        if (!Types.ObjectId.isValid(data.parentId)) throw new BadRequestException('Invalid parent comment id')
+        const parent = await CommentModel.findOne({
+            _id: new Types.ObjectId(data.parentId),
+            postId: post._id,
+            isDeleted: false,
+            parentId: null
+        })
+        if (!parent) throw new NotFoundException('Parent comment not found')
+        parentId = parent._id
+        recipientId = parent.userId.toString()
+        type = NotificationType.REPLY
     }
 
-    return await commentRepository.create({
-        content: data.content,
-        postId: new Types.ObjectId(postId),
-        userId: new Types.ObjectId(userId)
+    const comment = await CommentModel.create({
+        content: data.content.trim(),
+        postId: post._id,
+        userId: new Types.ObjectId(userId),
+        parentId
     })
+
+    if (recipientId !== userId) {
+        await createNotification({
+            recipientId,
+            senderId: userId,
+            type,
+            targetId: comment._id.toString()
+        })
+    }
+    return comment
 }
 
 export const getPostComments = async (postId: string) => {
-    const post = await postRepository.findOne({
-        _id: new Types.ObjectId(postId),
-        isDeleted: false
-    })
+    if (!Types.ObjectId.isValid(postId)) throw new BadRequestException('Invalid post id')
+    const post = await PostModel.findOne({ _id: postId, isDeleted: false })
+    if (!post) throw new NotFoundException('Post not found')
 
-    if (!post) {
-        throw new NotFoundException('Post not found')
-    }
+    const comments = await CommentModel.find({
+        postId: post._id, parentId: null, isDeleted: false
+    }).sort({ createdAt: 1 }).populate('userId', 'firstName lastName').lean()
 
-    return await commentRepository.findMany({
-        postId: new Types.ObjectId(postId),
-        isDeleted: false
-    })
+    const commentIds = comments.map(comment => comment._id)
+    const replies = await CommentModel.find({
+        postId: post._id, parentId: { $in: commentIds }, isDeleted: false
+    }).sort({ createdAt: 1 }).populate('userId', 'firstName lastName').lean()
+
+    return comments.map(comment => ({
+        ...comment,
+        replies: replies.filter(reply => reply.parentId?.toString() === comment._id.toString())
+    }))
 }
 
 export const getCommentById = async (commentId: string) => {
-    const comment = await commentRepository.findOne({
-        _id: new Types.ObjectId(commentId),
-        isDeleted: false
-    })
-
-    if (!comment) {
-        throw new NotFoundException('Comment not found')
-    }
-
+    if (!Types.ObjectId.isValid(commentId)) throw new BadRequestException('Invalid comment id')
+    const comment = await CommentModel.findOne({ _id: commentId, isDeleted: false })
+    if (!comment) throw new NotFoundException('Comment not found')
     return comment
 }
 
-export const updateComment = async (
-    commentId: string,
-    userId: string,
-    data: UpdateCommentDTO
-) => {
-    const comment = await commentRepository.findOneAndUpdate(
-        {
-            _id: new Types.ObjectId(commentId),
-            userId: new Types.ObjectId(userId),
-            isDeleted: false
-        },
-        {
-            $set: {
-                content: data.content
-            }
-        }
+export const updateComment = async (commentId: string, userId: string, data: UpdateCommentDTO) => {
+    if (!Types.ObjectId.isValid(commentId)) throw new BadRequestException('Invalid comment id')
+    const comment = await CommentModel.findOneAndUpdate(
+        { _id: commentId, userId: new Types.ObjectId(userId), isDeleted: false },
+        { $set: { content: data.content.trim() } },
+        { new: true, runValidators: true }
     )
-
-    if (!comment) {
-        throw new NotFoundException('Comment not found or you are not the owner')
-    }
-
+    if (!comment) throw new NotFoundException('Comment not found or you are not the owner')
     return comment
 }
 
-export const deleteComment = async (
-    commentId: string,
-    userId: string
-) => {
-    const comment = await commentRepository.findOne({
-        _id: new Types.ObjectId(commentId),
-        isDeleted: false
-    })
-
-    if (!comment) {
-        throw new NotFoundException('Comment not found')
-    }
+export const deleteComment = async (commentId: string, userId: string) => {
+    if (!Types.ObjectId.isValid(commentId)) throw new BadRequestException('Invalid comment id')
+    const comment = await CommentModel.findOne({ _id: commentId, isDeleted: false })
+    if (!comment) throw new NotFoundException('Comment not found')
 
     const isCommentOwner = comment.userId.toString() === userId
-
     if (!isCommentOwner) {
-        const post = await postRepository.findById(comment.postId.toString())
-
+        const post = await PostModel.findById(comment.postId)
         if (!post || post.userId.toString() !== userId) {
-            throw new UnauthorizedException(
-                'Only the comment owner or post owner can delete this comment'
-            )
+            throw new UnauthorizedException('Only the comment owner or post owner can delete this comment')
         }
     }
 
-    await commentRepository.findOneAndUpdate(
-        {
-            _id: comment._id,
-            isDeleted: false
-        },
-        {
-            $set: {
-                isDeleted: true,
-                deletedAt: new Date()
-            }
-        }
+    const ids = [comment._id]
+    if (comment.parentId === null) {
+        const replies = await CommentModel.find({ parentId: comment._id }).select('_id').lean()
+        ids.push(...replies.map(reply => reply._id))
+    }
+
+    await CommentModel.updateMany(
+        { _id: { $in: ids }, isDeleted: false },
+        { $set: { isDeleted: true, deletedAt: new Date() } }
     )
-
-    return {
-        id: comment._id.toString(),
-        isDeleted: true
-    }
+    await deleteNotificationsByTargets(ids.map(id => id.toString()))
+    return { id: comment._id.toString(), deletedComments: ids.length, isDeleted: true }
 }

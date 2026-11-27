@@ -9,9 +9,30 @@ export const getMine = async (req: Request, res: Response, next: NextFunction): 
     } catch (error) { next(error) }
 }
 
-export const markRead = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+export const unreadCount = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-        const data = await service.markNotificationAsRead(String(req.params.notificationId), req.user!.id)
-        res.status(200).json(successResponse({ message: 'Notification marked as read', data }))
+        const data = await service.getUnreadCount(req.user!.id)
+        res.status(200).json(successResponse({ message: 'Unread notifications count retrieved', data: { count: data } }))
+    } catch (error) { next(error) }
+}
+
+export const markSeen = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+        const data = await service.markNotificationAsSeen(String(req.params.notificationId), req.user!.id)
+        res.status(200).json(successResponse({ message: 'Notification marked as seen', data }))
+    } catch (error) { next(error) }
+}
+
+export const markAllSeen = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+        const data = await service.markAllNotificationsAsSeen(req.user!.id)
+        res.status(200).json(successResponse({ message: 'All notifications marked as seen', data }))
+    } catch (error) { next(error) }
+}
+
+export const remove = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+        const data = await service.deleteMyNotification(String(req.params.notificationId), req.user!.id)
+        res.status(200).json(successResponse({ message: 'Notification deleted successfully', data }))
     } catch (error) { next(error) }
 }

@@ -2,6 +2,7 @@
 import * as service from './post-advanced.service.js'
 import { successResponse } from '../../common/utils/success.response.js'
 import { BadRequestException } from '../../common/exceptions/error.exception.js'
+import { PostPrivacy, type ReactionValue } from '../../DB/model/post.model.js'
 
 export const createWithAttachments = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -14,11 +15,7 @@ export const createWithAttachments = async (req: Request, res: Response, next: N
 
 export const feed = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-        const data = await service.getFriendsFeed(
-            req.user!.id,
-            Number(req.query.page) || 1,
-            Number(req.query.limit) || 20
-        )
+        const data = await service.getFriendsFeed(req.user!.id, Number(req.query.page) || 1, Number(req.query.limit) || 20)
         res.status(200).json(successResponse({ message: 'Feed retrieved successfully', data }))
     } catch (error) { next(error) }
 }
@@ -41,6 +38,22 @@ export const update = async (req: Request, res: Response, next: NextFunction): P
     try {
         const data = await service.updatePostContent(String(req.params.postId), req.user!.id, req.body.content)
         res.status(200).json(successResponse({ message: 'Post updated successfully', data }))
+    } catch (error) { next(error) }
+}
+
+export const updatePrivacy = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+        const privacy = req.body.privacy as PostPrivacy
+        if (!Object.values(PostPrivacy).includes(privacy)) throw new BadRequestException('Invalid privacy value')
+        const data = await service.updatePostPrivacy(String(req.params.postId), req.user!.id, privacy)
+        res.status(200).json(successResponse({ message: 'Post privacy updated successfully', data }))
+    } catch (error) { next(error) }
+}
+
+export const react = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+        const data = await service.reactToPost(String(req.params.postId), req.user!.id, req.body.reaction as ReactionValue)
+        res.status(200).json(successResponse({ message: 'Reaction updated successfully', data }))
     } catch (error) { next(error) }
 }
 
