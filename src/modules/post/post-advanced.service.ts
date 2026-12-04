@@ -1,5 +1,7 @@
 ﻿import { Types } from 'mongoose'
 import { PostModel, PostPrivacy, ReactionType, type ReactionValue } from '../../DB/model/post.model.js'
+import { CommentModel } from '../../DB/model/comment.model.js'
+import { deleteNotificationsByTargets } from '../notification/notification.service.js'
 import { FriendRequestModel, FriendRequestStatus } from '../../DB/model/friend-request.model.js'
 import { BadRequestException, NotFoundException, UnauthorizedException } from '../../common/exceptions/error.exception.js'
 import { uploadAsset, deleteAssets } from '../../common/utils/s3.utils.js'
@@ -39,11 +41,40 @@ export const getMyPosts = async (userId: string) =>
     PostModel.find({ userId: new Types.ObjectId(userId), isDeleted: false })
         .sort({ createdAt: -1 }).populate('userId', 'firstName lastName email').lean()
 
-export const getPostById = async (postId: string) => {
+export const getPostById = async (postId: string, userId: string) => {
     if (!Types.ObjectId.isValid(postId)) throw new BadRequestException('Invalid post id')
-    const post = await PostModel.findOne({ _id: postId, isDeleted: false }).populate('userId', 'firstName lastName').lean()
+
+    const post = await PostModel.findOne({
+        _id: postId,
+        isDeleted: false
+    })
+
     if (!post) throw new NotFoundException('Post not found')
-    return post
+
+    const isOwner = post.userId.toString() === userId
+    let canView = isOwner || post.privacy === PostPrivacy.PUBLIC
+
+    if (!canView && post.privacy === PostPrivacy.FRIENDS) {
+        const friendship = await FriendRequestModel.exists({
+            status: FriendRequestStatus.ACCEPTED,
+            $or: [
+                {
+                    senderId: new Types.ObjectId(userId),
+                    recipientId: post.userId
+                },
+                {
+                    senderId: post.userId,
+                    recipientId: new Types.ObjectId(userId)
+                }
+            ]
+        })
+
+        canView = Boolean(friendship)
+    }
+
+    if (!canView) throw new UnauthorizedException('You cannot view this post')
+
+    return post.populate('userId', 'firstName lastName')
 }
 
 export const updatePostContent = async (postId: string, userId: string, content: string) => {
@@ -69,12 +100,55 @@ export const updatePostPrivacy = async (postId: string, userId: string, privacy:
 
 export const softDeletePost = async (postId: string, userId: string) => {
     if (!Types.ObjectId.isValid(postId)) throw new BadRequestException('Invalid post id')
+
     const post = await PostModel.findOneAndUpdate(
-        { _id: postId, userId: new Types.ObjectId(userId), isDeleted: false },
-        { $set: { isDeleted: true, deletedAt: new Date() } }, { new: true }
+        {
+            _id: postId,
+            userId: new Types.ObjectId(userId),
+            isDeleted: false
+        },
+        {
+            $set: {
+                isDeleted: true,
+                deletedAt: new Date()
+            }
+        },
+        { new: true }
     )
+
     if (!post) throw new NotFoundException('Post not found or you are not its owner')
-    return post
+
+    const comments = await CommentModel.find({
+        postId: post._id
+    }).select('_id').lean()
+
+    const commentIds = comments.map(comment => comment._id)
+
+    if (commentIds.length > 0) {
+        await CommentModel.updateMany(
+            {
+                _id: { $in: commentIds },
+                isDeleted: false
+            },
+            {
+                $set: {
+                    isDeleted: true,
+                    deletedAt: new Date()
+                }
+            }
+        )
+    }
+
+    await deleteNotificationsByTargets([
+        post._id.toString(),
+        ...commentIds.map(id => id.toString())
+    ])
+
+    return {
+        id: post._id.toString(),
+        isDeleted: true,
+        deletedComments: commentIds.length
+    }
 }
 
 export const getFriendsFeed = async (userId: string, page = 1, limit = 20) => {
@@ -197,3 +271,4 @@ export const reactToPost = async (postId: string, userId: string, reaction: Reac
     if (!updated) throw new NotFoundException('Post not found')
     return updated
 }
+

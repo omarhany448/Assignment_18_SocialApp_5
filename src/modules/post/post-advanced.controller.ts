@@ -29,7 +29,7 @@ export const mine = async (req: Request, res: Response, next: NextFunction): Pro
 
 export const byId = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-        const data = await service.getPostById(String(req.params.postId))
+        const data = await service.getPostById(String(req.params.postId), req.user!.id)
         res.status(200).json(successResponse({ message: 'Post retrieved successfully', data }))
     } catch (error) { next(error) }
 }
@@ -72,3 +72,4 @@ export const removeAttachment = async (req: Request, res: Response, next: NextFu
         res.status(200).json(successResponse({ message: 'Attachment removed successfully', data }))
     } catch (error) { next(error) }
 }
+

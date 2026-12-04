@@ -11,6 +11,7 @@ import {
     UnauthorizedException
 } from '../../common/exceptions/error.exception.js'
 import { UserModel } from '../../DB/model/user.model.js'
+import { storeSession } from '../session/session.service.js'
 import type {
     SignupDTO,
     ConfirmEmailDTO,
@@ -112,11 +113,13 @@ export const login = async (data: LoginDTO) => {
     }
 
     const accessToken = generateAccessToken(user._id.toString())
+    const session = await storeSession(user._id.toString(), {})
 
     return {
         accessToken,
         tokenType: 'Bearer',
         expiresIn: 3600,
+        sessionId: session._id.toString(),
         user: {
             id: user._id.toString(),
             firstName: user.firstName,
